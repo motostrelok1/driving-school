@@ -74,6 +74,7 @@ tokens, uids = {}, {}
 for name, prefix in [("admin", "rls-admin"), ("instructor", "rls-instr"), ("s1", "rls-s1"), ("s2", "rls-s2")]:
     tokens[name], uids[name] = signup(f"{prefix}-{suffix}@example.invalid", "admin" if name == "s1" else "instructor" if name == "s2" else None)
     check(f"signup {name} starts as student", sql(f"SELECT role FROM public.profiles WHERE id='{uids[name]}';") == "student")
+    check(f"signup {name} preserves contact data", sql(f"SELECT count(*) FROM public.profiles WHERE id='{uids[name]}' AND email='{prefix}-{suffix}@example.invalid' AND phone='+79990000000';") == "1")
 
 # Раскладка ролей. Первый админ продвигается обходом триггера
 # (session_replication_role=replica, только суперпользователь): триггер

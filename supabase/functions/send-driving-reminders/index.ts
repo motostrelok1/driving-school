@@ -1,5 +1,16 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { timingSafeEqual } from "node:crypto";
+
+// Compare fixed-length digests using the runtime's timing-safe primitive.
+async function matchesSecret(provided: string, expected: string): Promise<boolean> {
+  const encoder = new TextEncoder();
+  const [actual, wanted] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(provided)),
+    crypto.subtle.digest("SHA-256", encoder.encode(expected)),
+  ]);
+  return timingSafeEqual(new Uint8Array(actual), new Uint8Array(wanted));
+}
 
 const SCHOOL_TIME_ZONE = "Europe/Moscow";
 
@@ -23,7 +34,7 @@ Deno.serve(async (req) => {
 
   const expectedSecret = Deno.env.get("DRIVING_REMINDER_SECRET");
   const providedSecret = req.headers.get("X-Reminder-Secret");
-  if (!expectedSecret || !providedSecret || providedSecret !== expectedSecret) {
+  if (!expectedSecret || !providedSecret || !(await matchesSecret(providedSecret, expectedSecret))) {
     return json({ error: "Unauthorized" }, 401);
   }
 
