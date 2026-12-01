@@ -135,19 +135,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function resetPassword(email: string) {
     const normalizedEmail = email.trim()
-    const { data: emailExists, error: lookupError } = await supabase.rpc(
-      'account_email_exists',
-      { email_to_check: normalizedEmail }
-    )
-
-    if (lookupError) {
-      return { error: lookupError }
-    }
-
-    if (!emailExists) {
-      return { error: new Error('Такая почта отсутствует.') }
-    }
-
     const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
       redirectTo: `${window.location.origin}/reset-password`,
     })
