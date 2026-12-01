@@ -53,9 +53,12 @@ def sql(query):
     return subprocess.check_output(["docker", "exec", DB, "psql", "-X", "-At",
                                     "-U", "supabase_admin", "-d", "postgres", "-c", query], text=True).strip()
 
-def signup(email):
+def signup(email, requested_role=None):
     pw = secrets.token_urlsafe(24)
-    _, st = auth("/signup", {"email": email, "password": pw, "data": {"full_name": "RLS Test"}})
+    metadata = {"full_name": "RLS Test", "phone": "+79990000000"}
+    if requested_role is not None:
+        metadata["role"] = requested_role
+    _, st = auth("/signup", {"email": email, "password": pw, "data": metadata})
     assert st == "200", f"signup {email}: {st}"
     data, st = auth("/token?grant_type=password", {"email": email, "password": pw})
     assert st == "200", f"login {email}: {st}"
@@ -69,7 +72,9 @@ def jwt_role(token):
 suffix = secrets.token_hex(4)
 tokens, uids = {}, {}
 for name, prefix in [("admin", "rls-admin"), ("instructor", "rls-instr"), ("s1", "rls-s1"), ("s2", "rls-s2")]:
-    tokens[name], uids[name] = signup(f"{prefix}-{suffix}@example.invalid")
+    tokens[name], uids[name] = signup(f"{prefix}-{suffix}@example.invalid", "admin" if name == "s1" else "instructor" if name == "s2" else None)
+    check(f"signup {name} starts as student", sql(f"SELECT role FROM public.profiles WHERE id='{uids[name]}';") == "student")
+    check(f"signup {name} preserves contact data", sql(f"SELECT count(*) FROM public.profiles WHERE id='{uids[name]}' AND email='{prefix}-{suffix}@example.invalid' AND phone='+79990000000';") == "1")
 
 # Раскладка ролей. Первый админ продвигается обходом триггера
 # (session_replication_role=replica, только суперпользователь): триггер
@@ -133,6 +138,34 @@ data, st = rest("PATCH", f"/profiles?id=eq.{uids['s2']}", tokens["admin"], {"rol
 check("админ меняет роль ученика", st == "200" and data[0]["role"] == "instructor")
 data, st = rest("PATCH", f"/profiles?id=eq.{uids['s2']}", tokens["admin"], {"role": "student"}, "return=representation")
 check("админ возвращает роль ученика", st == "200" and data[0]["role"] == "student")
+
+print("=== SECURITY REGRESSION ===")
+data, st = rest("POST", "/rpc/account_email_exists", ANON, {"email_to_check": f"rls-s1-{suffix}@example.invalid"})
+check("anonymous email lookup denied", st.startswith("4"))
+data, st = rest("POST", "/rpc/account_email_exists", tokens["s1"], {"email_to_check": f"rls-s2-{suffix}@example.invalid"})
+check("authenticated email lookup denied", st.startswith("4"))
+data, st = rest("PATCH", f"/profiles?id=eq.{uids['s1']}", tokens["s1"], {"driving_enabled": True})
+check("student cannot enable driving", st.startswith("4"))
+data, st = rest("POST", "/instructor_students", tokens["s2"], {"student_id": uids["s2"], "instructor_id": uids["instructor"]})
+check("student cannot directly create instructor assignment", st.startswith("4"))
+data, st = rest("DELETE", f"/instructor_students?student_id=eq.{uids['s1']}", tokens["s1"])
+check("student cannot directly delete instructor assignment", sql(f"SELECT count(*) FROM public.instructor_students WHERE student_id='{uids['s1']}';") == "1")
+data, st = rest("PATCH", f"/profiles?id=eq.{uids['s1']}", tokens["admin"], {"driving_enabled": True})
+check("admin can enable driving", st == "200" and data[0]["driving_enabled"] is True)
+# Make a future slot in the isolated test stack.
+slot = sql(f"INSERT INTO public.driving_slots(instructor_id,start_at,duration_minutes) VALUES ('{uids['instructor']}', now()+interval '3 days',90) RETURNING id;").splitlines()[0]
+data, st = rest("PATCH", f"/driving_slots?id=eq.{slot}", tokens["s1"], {"student_id": uids["s1"], "status":"booked", "duration_minutes":120})
+check("student cannot modify duration while booking", st.startswith("4"))
+data, st = rest("PATCH", f"/driving_slots?id=eq.{slot}", tokens["s1"], {"student_id": uids["s1"], "status":"booked"})
+check("assigned student can book", st == "200" and len(data) == 1 and data[0]["status"] == "booked")
+data, st = rest("GET", f"/driving_slots?id=eq.{slot}", tokens["s2"])
+check("other student cannot read booking", st == "200" and data == [])
+data, st = rest("GET", f"/driving_slots?id=eq.{slot}", tokens["instructor"])
+check("instructor can read own booking", st == "200" and len(data) == 1)
+data, st = rest("PATCH", f"/driving_slots?id=eq.{slot}", tokens["s1"], {"student_id":None,"status":"open","comment":"changed"})
+check("student cannot modify comment while cancelling", st.startswith("4"))
+data, st = rest("PATCH", f"/driving_slots?id=eq.{slot}", tokens["s1"], {"student_id":None,"status":"open"})
+check("student can cancel more than 24 hours before", st == "200" and len(data) == 1 and data[0]["status"] == "open")
 
 print(f"=== ИТОГ: {len(passed)} passed, {len(failed)} failed ===")
 for f in failed: print("  FAILED:", f)

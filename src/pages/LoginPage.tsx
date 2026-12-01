@@ -45,7 +45,7 @@ export function LoginPage() {
         return
       }
 
-      setSuccessMessage('Письмо для восстановления пароля отправлено на указанную почту.')
+      setSuccessMessage('Если аккаунт с таким email зарегистрирован, на почту будет отправлена ссылка для восстановления пароля.')
       setIsLoading(false)
       return
     }
@@ -88,7 +88,7 @@ export function LoginPage() {
           <CardTitle className="text-2xl">Вход в Автошколу</CardTitle>
           <p className="text-sm text-muted-foreground">
             {isResetMode
-              ? 'Введите email, и мы отправим ссылку для восстановления пароля'
+              ? 'Введите email для восстановления пароля'
               : 'Введите email и пароль для входа'}
           </p>
         </CardHeader>
